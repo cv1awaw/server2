@@ -133,6 +133,10 @@
                 <label>Valid For (Days):</label>
                 <input type="number" name="days" value="30" required>
             </div>
+            <div class="form-group">
+                <label>Generation Limit (How many usages):</label>
+                <input type="number" name="max_gens" value="100" required>
+            </div>
             <button type="submit" class="btn btn-green">Generate Key</button>
         </form>
     </div>
@@ -144,7 +148,8 @@
                 <tr>
                     <th>Client / Note</th>
                     <th>Key (Copy This)</th>
-                    <th>HWID (Locked Device)</th>
+                    <th>HWID / Status</th>
+                    <th>Generations</th>
                     <th>Expires</th>
                     <th>Actions</th>
                 </tr>
@@ -162,7 +167,10 @@
                         <span style="color: #27ae60;">[Unused - Open]</span>
                         {% endif %}
                     </td>
-                    <td>{{ lic.expiration_date.split(' ')[0] }}</td>
+                    <td>
+                        <strong>{{ lic.current_generations or 0 }}</strong> / {{ lic.max_generations or 100 }}
+                    </td>
+                    <td>{{ lic.expiration_date | string | truncate(10, True, '') }}</td>
                     <td>
                         <form method="POST" style="display:inline;">
                             <input type="hidden" name="action" value="reset_hwid">
