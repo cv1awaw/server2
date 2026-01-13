@@ -46,24 +46,12 @@
             background: #eee;
         }
 
-        .btn {
-            padding: 5px 10px;
-            cursor: pointer;
-            border: none;
-            border-radius: 4px;
-            color: white;
-        }
-
-        .btn-green {
-            background: #27ae60;
-        }
-
-        .btn-blue {
-            background: #2980b9;
-        }
-
-        .btn-red {
-            background: #c0392b;
+        .card {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+            margin-bottom: 20px;
         }
 
         .form-group {
@@ -139,7 +127,7 @@
                 <label>Generation Limit (How many usages):</label>
                 <input type="number" name="max_gens" value="100" required>
             </div>
-            <button type="submit" class="btn btn-green">Generate Key</button>
+            <button type="submit" class="btn btn-success">Generate Key</button>
         </form>
     </div>
 
@@ -177,7 +165,7 @@
                         <form method="POST" style="display:inline;">
                             <input type="hidden" name="action" value="reset_hwid">
                             <input type="hidden" name="user_id" value="{{ lic.id }}">
-                            <button type="submit" class="btn btn-blue btn-sm"
+                            <button type="submit" class="btn btn-info btn-sm text-white"
                                 title="Allow this key to be used on a new PC">Reset Lock</button>
                         </form>
                         <button class="btn btn-sm btn-outline-primary"
