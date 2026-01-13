@@ -237,5 +237,11 @@ def delete_license(license_id):
     flash('License Revoked.', 'warning')
     return redirect(url_for('admin'))
 
+@app.route('/admin/reset_hwid/<int:license_id>', methods=['POST'])
+def reset_hwid_route(license_id):
+    query_db('UPDATE licenses SET hwid = NULL WHERE id = ?', (license_id,), commit=True)
+    flash('HWID Reset.', 'info')
+    return redirect(url_for('admin'))
+
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
