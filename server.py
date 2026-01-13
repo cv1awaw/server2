@@ -49,7 +49,8 @@ def init_db():
                 expiration_date TIMESTAMP,
                 is_active BOOLEAN DEFAULT TRUE,
                 max_generations INTEGER DEFAULT 100,
-                current_generations INTEGER DEFAULT 0
+                current_generations INTEGER DEFAULT 0,
+                allowed_styles TEXT DEFAULT NULL
             )
         ''')
         conn.commit()
@@ -65,10 +66,19 @@ def init_db():
                 expiration_date DATETIME,
                 is_active BOOLEAN DEFAULT 1,
                 max_generations INTEGER DEFAULT 100,
-                current_generations INTEGER DEFAULT 0
+                current_generations INTEGER DEFAULT 0,
+                allowed_styles TEXT DEFAULT NULL
             )
         ''')
         conn.commit()
+        
+        # Migration for SQLite (Safe check)
+        try:
+            c.execute("ALTER TABLE licenses ADD COLUMN allowed_styles TEXT DEFAULT NULL")
+            conn.commit()
+        except sqlite3.OperationalError:
+            pass # Column exists
+
     conn.close()
 
 # Initialize DB on startup
@@ -177,10 +187,18 @@ def api_login():
     current_hwid = user['hwid']
     if current_hwid is None or current_hwid == "":
         query_db('UPDATE licenses SET hwid = ? WHERE id = ?', (hwid_input, user['id']), commit=True)
-        return jsonify({'status': 'success', 'message': 'License Activated. Locked to this PC.'})
+        return jsonify({
+            'status': 'success', 
+            'message': 'License Activated. Locked to this PC.',
+            'allowed_styles': user['allowed_styles']
+        })
     
     elif current_hwid == hwid_input:
-        return jsonify({'status': 'success', 'message': 'Login successful'})
+        return jsonify({
+            'status': 'success', 
+            'message': 'Login successful',
+            'allowed_styles': user['allowed_styles']
+        })
     else:
         return jsonify({'error': 'Key is already used on another PC.'}), 403
 
@@ -220,14 +238,18 @@ def update_license():
     max_gens = request.form.get('max_generations')
     expire_str = request.form.get('expiration_date')
     
+    # Collect Styles
+    styles = request.form.getlist('allowed_styles') # List of strings
+    styles_str = ",".join(styles) if styles else None
+    
     # Fix date format
     if expire_str:
         expire_str = expire_str.replace("T", " ")
         if len(expire_str) == 16:
             expire_str += ":00"
     
-    query_db('UPDATE licenses SET max_generations = ?, expiration_date = ? WHERE id = ?',
-             (max_gens, expire_str, license_id), commit=True)
+    query_db('UPDATE licenses SET max_generations = ?, expiration_date = ?, allowed_styles = ? WHERE id = ?',
+             (max_gens, expire_str, styles_str, license_id), commit=True)
              
     flash('License Updated.', 'success')
     return redirect(url_for('admin'))
