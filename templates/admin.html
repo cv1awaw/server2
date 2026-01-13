@@ -175,14 +175,15 @@
                         <form method="POST" style="display:inline;">
                             <input type="hidden" name="action" value="reset_hwid">
                             <input type="hidden" name="user_id" value="{{ lic.id }}">
-                            <button type="submit" class="btn btn-blue"
+                            <button type="submit" class="btn btn-blue btn-sm"
                                 title="Allow this key to be used on a new PC">Reset Lock</button>
                         </form>
-                        <form method="POST" style="display:inline;">
-                            <input type="hidden" name="action" value="delete">
-                            <input type="hidden" name="user_id" value="{{ lic.id }}">
-                            <button type="submit" class="btn btn-red"
-                                onclick="return confirm('Delete this key?')">Delete</button>
+                        <button class="btn btn-sm btn-outline-primary"
+                            onclick="openEditModal('{{ lic.id }}', '{{ lic.max_generations }}', '{{ lic.expiration_date }}')">Edit</button>
+                        <form action="{{ url_for('delete_license', license_id=lic['id']) }}" method="POST"
+                            style="display:inline;">
+                            <button type="submit" class="btn btn-sm btn-outline-danger"
+                                onclick="return confirm('Delete this license?')">Revoke</button>
                         </form>
                     </td>
                 </tr>
@@ -190,6 +191,64 @@
             </tbody>
         </table>
     </div>
+
+    <!-- Edit Modal -->
+    <div id="editModal" class="modal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Edit License</h5>
+                    <button type="button" class="btn-close" onclick="closeEditModal()">&times;</button>
+                </div>
+                <form action="{{ url_for('update_license') }}" method="POST">
+                    <div class="modal-body">
+                        <input type="hidden" name="id" id="edit_id">
+
+                        <div class="mb-3">
+                            <label class="form-label">Max Generations</label>
+                            <input type="number" name="max_generations" id="edit_gens" class="form-control" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Expiration Date</label>
+                            <input type="datetime-local" name="expiration_date" id="edit_date" class="form-control"
+                                required>
+                            <small class="text-muted">Current stored format may vary. Set new date/time above.</small>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Save Changes</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function openEditModal(id, maxGens, expDate) {
+            document.getElementById('edit_id').value = id;
+            document.getElementById('edit_gens').value = maxGens;
+
+            // Attempt to format date for input if possible, otherwise user picks new
+            // HTML datetime-local expects YYYY-MM-DDTHH:MM
+            // Server sends: YYYY-MM-DD HH:MM:SS or similar
+            let formattedDate = expDate.replace(' ', 'T');
+            // Truncate seconds if present for standard input compatibility
+            if (formattedDate.length > 16) {
+                formattedDate = formattedDate.substring(0, 16);
+            }
+            document.getElementById('edit_date').value = formattedDate;
+
+            document.getElementById('editModal').style.display = 'block';
+            document.getElementById('editModal').classList.add('show'); // Add 'show' class for potential transitions
+        }
+
+        function closeEditModal() {
+            document.getElementById('editModal').style.display = 'none';
+            document.getElementById('editModal').classList.remove('show'); // Remove 'show' class
+        }
+    </script>
 </body>
 
 </html>
