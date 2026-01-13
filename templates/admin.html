@@ -193,7 +193,7 @@
                                             Unlock
                                         </button>
                                         <button
-                                            onclick="openEditModal('{{ lic.id }}', '{{ lic.max_generations }}', '{{ lic.expiration_date }}')"
+                                            onclick="openEditModal('{{ lic.id }}', '{{ lic.max_generations }}', '{{ lic.expiration_date }}', '{{ lic.allowed_styles }}')"
                                             class="btn btn-outline-primary">
                                             Edit
                                         </button>
@@ -233,6 +233,30 @@
                             <label class="form-label">Expiration Date</label>
                             <input type="datetime-local" name="expiration_date" id="edit_date" class="form-control"
                                 required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Allowed Styles (Uncheck to restrict)</label>
+                            <div class="form-check">
+                                <input class="form-check-input style-check" type="checkbox" name="allowed_styles"
+                                    value="Standard Grid (Sidebar)" id="style_std">
+                                <label class="form-check-label" for="style_std">Standard Grid</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input style-check" type="checkbox" name="allowed_styles"
+                                    value="Modern List (Top Bar)" id="style_mod">
+                                <label class="form-check-label" for="style_mod">Modern List</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input style-check" type="checkbox" name="allowed_styles"
+                                    value="Compact Table (Screenshot Safe)" id="style_cmp">
+                                <label class="form-check-label" for="style_cmp">Compact Table</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input style-check" type="checkbox" name="allowed_styles"
+                                    value="Secure Portal (Dark Mode)" id="style_sec">
+                                <label class="form-check-label" for="style_sec">Secure Portal</label>
+                            </div>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -327,11 +351,23 @@
         // --- Modal Edit with AJAX ---
         var editModalObj;
 
-        function openEditModal(id, maxGens, expDate) {
+        function openEditModal(id, maxGens, expDate, stylesStr) {
             document.getElementById('edit_id').value = id;
             document.getElementById('edit_gens').value = maxGens;
             let formattedDate = expDate.replace(' ', 'T').substring(0, 16);
             document.getElementById('edit_date').value = formattedDate;
+
+            // Handle Checkboxes
+            // If stylesStr is empty or 'None', check all (default behavior)
+            // Else, check only those present
+            const checkboxes = document.querySelectorAll('.style-check');
+            checkboxes.forEach(cb => {
+                if (!stylesStr || stylesStr === 'None' || stylesStr === '') {
+                    cb.checked = true; // Default allow all
+                } else {
+                    cb.checked = stylesStr.includes(cb.value);
+                }
+            });
 
             editModalObj = new bootstrap.Modal(document.getElementById('editModal'));
             editModalObj.show();
@@ -345,17 +381,20 @@
             e.preventDefault();
             var formData = new FormData(e.target);
 
+            // Check if at least one style is selected
+            if (document.querySelectorAll('.style-check:checked').length === 0) {
+                showToast('At least one style must be allowed!', 'warning');
+                return;
+            }
+
             fetch("{{ url_for('update_license') }}", {
                 method: "POST",
                 body: formData
             }).then(res => {
                 if (res.ok) {
-                    showToast('License Updated! Refresh to see date changes.', 'success');
+                    showToast('License Updated! Refreshing...', 'success');
                     closeEditModal();
-                    // Optionally update the row text manually here if needed, 
-                    // but Max Gens is visible so let's update that at least
-                    // Implementation skipped for brevity, user just wanted "real time change" mostly for actions like delete/reset
-                    setTimeout(() => location.reload(), 1000); // Simple auto-refresh for complex data
+                    setTimeout(() => location.reload(), 1000);
                 } else {
                     showToast('Update failed.', 'danger');
                 }
