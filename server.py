@@ -210,5 +210,32 @@ def log_generation():
     
     return jsonify({'status': 'success', 'remaining': maxn - (cur + 1)})
 
+@app.route('/admin/update_license', methods=['POST'])
+def update_license():
+    if not query_db: # Simple check if logic passes, or just rely on global
+        pass
+        
+    license_id = request.form.get('id')
+    max_gens = request.form.get('max_generations')
+    expire_str = request.form.get('expiration_date')
+    
+    # Fix date format
+    if expire_str:
+        expire_str = expire_str.replace("T", " ")
+        if len(expire_str) == 16:
+            expire_str += ":00"
+    
+    query_db('UPDATE licenses SET max_generations = ?, expiration_date = ? WHERE id = ?',
+             (max_gens, expire_str, license_id), commit=True)
+             
+    flash('License Updated.', 'success')
+    return redirect(url_for('admin'))
+
+@app.route('/admin/delete_license/<int:license_id>', methods=['POST'])
+def delete_license(license_id):
+    query_db('DELETE FROM licenses WHERE id = ?', (license_id,), commit=True)
+    flash('License Revoked.', 'warning')
+    return redirect(url_for('admin'))
+
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
