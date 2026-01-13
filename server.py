@@ -3,54 +3,102 @@ import sqlite3
 import datetime
 import uuid
 import secrets
+import psycopg2
+import psycopg2.extras
 from flask import Flask, request, jsonify, render_template, redirect, url_for, flash
 
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(16)
 
+# Check for Postgres URL (Vercel/Render)
+POSTGRES_URL = os.environ.get("POSTGRES_URL") or os.environ.get("DATABASE_URL")
+
 DB_PATH = os.path.join(os.path.dirname(__file__), 'licenses.db')
 
-# Cloud/Vercel Fix: Check if we can write to the directory. If not, use /tmp.
-try:
-    # Try to verify write access
-    test_path = os.path.join(os.path.dirname(__file__), '.write_check')
-    with open(test_path, 'w') as f:
-        f.write('check')
-    os.remove(test_path)
-except OSError:
-    # Fallback to /tmp for Vercel/Lambda (Ephemeral!)
-    DB_PATH = '/tmp/licenses.db'
+# Cloud/Vercel Fix: Check if we can write to the directory. If not, use /tmp (Only for SQLite)
+if not POSTGRES_URL:
+    try:
+        test_path = os.path.join(os.path.dirname(__file__), '.write_check')
+        with open(test_path, 'w') as f: f.write('check')
+        os.remove(test_path)
+    except OSError:
+        DB_PATH = '/tmp/licenses.db'
+
+def get_db_connection():
+    if POSTGRES_URL:
+        conn = psycopg2.connect(POSTGRES_URL)
+        return conn
+    else:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        return conn
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = get_db_connection()
     c = conn.cursor()
-    # Users/Keys table
-    # note: Optional text for admin to remember who owns the key
-    # key_string: The UNIQUE Login Key
-    # hwid: The Hardware ID this key is locked to. NULL if unused.
-    # expiration_date: When the key expires.
-    # is_active: Admin ban switch.
-    c.execute('''
-        CREATE TABLE IF NOT EXISTS licenses (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            note TEXT,
-            key_string TEXT UNIQUE NOT NULL,
-            hwid TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            expiration_date DATETIME,
-            is_active BOOLEAN DEFAULT 1
-        )
-    ''')
-    conn.commit()
+    
+    if POSTGRES_URL:
+        # Postgres Syntax
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS licenses (
+                id SERIAL PRIMARY KEY,
+                note TEXT,
+                key_string TEXT UNIQUE NOT NULL,
+                hwid TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                expiration_date TIMESTAMP,
+                is_active BOOLEAN DEFAULT TRUE
+            )
+        ''')
+        conn.commit()
+    else:
+        # SQLite Syntax
+        c.execute('''
+            CREATE TABLE IF NOT EXISTS licenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                note TEXT,
+                key_string TEXT UNIQUE NOT NULL,
+                hwid TEXT,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                expiration_date DATETIME,
+                is_active BOOLEAN DEFAULT 1
+            )
+        ''')
+        conn.commit()
     conn.close()
 
 # Initialize DB on startup
-init_db()
+try:
+    init_db()
+except Exception as e:
+    print(f"DB Init Error: {e}")
 
-def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+# Helper to execute query with correct placeholder
+def query_db(query, args=(), one=False, commit=False):
+    conn = get_db_connection()
+    
+    if POSTGRES_URL:
+        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        # Convert ? to %s for Postgres
+        pg_query = query.replace('?', '%s')
+        cur.execute(pg_query, args)
+        if commit:
+            conn.commit()
+            rv = None
+        else:
+            rv = cur.fetchall()
+        cur.close()
+    else:
+        cur = conn.cursor()
+        cur.execute(query, args)
+        if commit:
+            conn.commit()
+            rv = None
+        else:
+            rv = cur.fetchall()
+    
+    conn.close()
+    return (rv[0] if rv else None) if one else rv
 
 @app.route('/')
 def index():
@@ -58,7 +106,6 @@ def index():
 
 @app.route('/admin', methods=['GET', 'POST'])
 def admin():
-    conn = get_db_connection()
     if request.method == 'POST':
         action = request.form.get('action')
         
@@ -66,31 +113,26 @@ def admin():
             note = request.form.get('note', 'Client')
             days = int(request.form.get('days', 30))
             
-            # Generate a secure key
             key_string = secrets.token_urlsafe(16)
             exp_date = datetime.datetime.now() + datetime.timedelta(days=days)
             try:
-                conn.execute('INSERT INTO licenses (note, key_string, expiration_date) VALUES (?, ?, ?)',
-                             (note, key_string, exp_date))
-                conn.commit()
+                query_db('INSERT INTO licenses (note, key_string, expiration_date) VALUES (?, ?, ?)',
+                             (note, key_string, exp_date), commit=True)
                 flash(f'Created key: {key_string}', 'success')
-            except sqlite3.IntegrityError:
-                flash('Error creating key.', 'error')
+            except Exception as e:
+                flash(f'Error creating key: {e}', 'error')
         
         elif action == 'reset_hwid':
             user_id = request.form.get('user_id')
-            conn.execute('UPDATE licenses SET hwid = NULL WHERE id = ?', (user_id,))
-            conn.commit()
+            query_db('UPDATE licenses SET hwid = NULL WHERE id = ?', (user_id,), commit=True)
             flash('HWID Reset. Key can now be used on a new machine.', 'info')
             
         elif action == 'delete':
             user_id = request.form.get('user_id')
-            conn.execute('DELETE FROM licenses WHERE id = ?', (user_id,))
-            conn.commit()
+            query_db('DELETE FROM licenses WHERE id = ?', (user_id,), commit=True)
             flash('Key deleted.', 'warning')
 
-    licenses = conn.execute('SELECT * FROM licenses').fetchall()
-    conn.close()
+    licenses = query_db('SELECT * FROM licenses')
     return render_template('admin.html', licenses=licenses)
 
 @app.route('/api/login', methods=['POST'])
@@ -105,10 +147,8 @@ def api_login():
     if not all([key_input, hwid_input]):
         return jsonify({'error': 'Missing key or HWID'}), 400
         
-    conn = get_db_connection()
-    # Find user by KEY only
-    user = conn.execute('SELECT * FROM licenses WHERE key_string = ?', (key_input,)).fetchone()
-    conn.close()
+    # Find user by KEY
+    user = query_db('SELECT * FROM licenses WHERE key_string = ?', (key_input,), one=True)
     
     if not user:
         return jsonify({'error': 'Invalid key'}), 401
@@ -117,18 +157,21 @@ def api_login():
         return jsonify({'error': 'Key suspended'}), 403
         
     # Check Expiration
-    exp_date = datetime.datetime.strptime(user['expiration_date'], '%Y-%m-%d %H:%M:%S.%f')
+    # Handle different datetime objects from Sqlite vs Postgres
+    exp_date = user['expiration_date']
+    if isinstance(exp_date, str):
+        try:
+            exp_date = datetime.datetime.strptime(exp_date, '%Y-%m-%d %H:%M:%S.%f')
+        except:
+             exp_date = datetime.datetime.strptime(exp_date, '%Y-%m-%d %H:%M:%S')
+
     if datetime.datetime.now() > exp_date:
         return jsonify({'error': 'License expired'}), 403
         
     # HWID Logic
     current_hwid = user['hwid']
     if current_hwid is None or current_hwid == "":
-        # Bind this HWID to the user
-        conn = get_db_connection()
-        conn.execute('UPDATE licenses SET hwid = ? WHERE id = ?', (hwid_input, user['id']))
-        conn.commit()
-        conn.close()
+        query_db('UPDATE licenses SET hwid = ? WHERE id = ?', (hwid_input, user['id']), commit=True)
         return jsonify({'status': 'success', 'message': 'License Activated. Locked to this PC.'})
     
     elif current_hwid == hwid_input:
