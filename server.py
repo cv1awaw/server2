@@ -49,6 +49,7 @@ def init_db():
                 expiration_date TIMESTAMP,
                 is_active BOOLEAN DEFAULT TRUE,
                 max_generations INTEGER DEFAULT 100,
+                current_generations INTEGER DEFAULT 0,
                 allowed_styles TEXT DEFAULT NULL
             )
         ''')
@@ -87,9 +88,153 @@ def init_db():
 
     conn.close()
 
-# ... (init_db ends)
+# Initialize DB on startup
+try:
+    init_db()
+except Exception as e:
+    print(f"DB Init Error: {e}")
 
-# ... (API routes)
+# Helper to execute query with correct placeholder
+def query_db(query, args=(), one=False, commit=False):
+    conn = get_db_connection()
+    
+    if POSTGRES_URL:
+        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        # Convert ? to %s for Postgres
+        pg_query = query.replace('?', '%s')
+        cur.execute(pg_query, args)
+        if commit:
+            conn.commit()
+            rv = None
+        else:
+            rv = cur.fetchall()
+        cur.close()
+    else:
+        cur = conn.cursor()
+        cur.execute(query, args)
+        if commit:
+            conn.commit()
+            rv = None
+        else:
+            rv = cur.fetchall()
+    
+    conn.close()
+    return (rv[0] if rv else None) if one else rv
+
+@app.route('/')
+def index():
+    return redirect(url_for('admin'))
+
+@app.route('/admin', methods=['GET', 'POST'])
+def admin():
+    if request.method == 'POST':
+        action = request.form.get('action')
+        
+        if action == 'create':
+            note = request.form.get('note', 'Client')
+            days = int(request.form.get('days', 30))
+            max_gens = int(request.form.get('max_gens', 100))
+            
+            key_string = secrets.token_urlsafe(16)
+            exp_date = datetime.datetime.now() + datetime.timedelta(days=days)
+            try:
+                query_db('INSERT INTO licenses (note, key_string, expiration_date, max_generations) VALUES (?, ?, ?, ?)',
+                             (note, key_string, exp_date, max_gens), commit=True)
+                flash(f'Created key: {key_string}', 'success')
+                return redirect(url_for('admin'))
+            except Exception as e:
+                flash(f'Error creating key: {e}', 'error')
+                return redirect(url_for('admin'))
+        
+        # Legacy handlers (kept for safety, though now moved to new routes)
+        elif action == 'reset_hwid':
+             pass # Use new route
+             return redirect(url_for('admin'))
+             
+        elif action == 'delete':
+             pass # Use new route
+             return redirect(url_for('admin'))
+
+    licenses = query_db('SELECT * FROM licenses ORDER BY id DESC')
+    return render_template('admin.html', licenses=licenses)
+
+@app.route('/api/login', methods=['POST'])
+def api_login():
+    data = request.json
+    if not data:
+        return jsonify({'error': 'Invalid request'}), 400
+    
+    key_input = data.get('key')
+    hwid_input = data.get('hwid')
+    
+    if not all([key_input, hwid_input]):
+        return jsonify({'error': 'Missing key or HWID'}), 400
+        
+    # Find user by KEY
+    user = query_db('SELECT * FROM licenses WHERE key_string = ?', (key_input,), one=True)
+    
+    if not user:
+        return jsonify({'error': 'Invalid key'}), 401
+        
+    if not user['is_active']:
+        return jsonify({'error': 'Key suspended'}), 403
+        
+    # Check Expiration
+    exp_date = user['expiration_date']
+    if isinstance(exp_date, str):
+        try:
+            exp_date = datetime.datetime.strptime(exp_date, '%Y-%m-%d %H:%M:%S.%f')
+        except:
+             exp_date = datetime.datetime.strptime(exp_date, '%Y-%m-%d %H:%M:%S')
+
+    if datetime.datetime.now() > exp_date:
+        return jsonify({'error': 'License expired'}), 403
+        
+    # HWID Logic
+    current_hwid = user['hwid']
+    if current_hwid is None or current_hwid == "":
+        query_db('UPDATE licenses SET hwid = ? WHERE id = ?', (hwid_input, user['id']), commit=True)
+        return jsonify({
+            'status': 'success', 
+            'message': 'License Activated. Locked to this PC.',
+            'allowed_styles': user['allowed_styles']
+        })
+    
+    elif current_hwid == hwid_input:
+        return jsonify({
+            'status': 'success', 
+            'message': 'Login successful',
+            'allowed_styles': user['allowed_styles']
+        })
+    else:
+        return jsonify({'error': 'Key is already used on another PC.'}), 403
+
+@app.route('/api/log_generation', methods=['POST'])
+def log_generation():
+    data = request.json
+    key_input = data.get('key')
+    hwid_input = data.get('hwid')
+
+    user = query_db('SELECT * FROM licenses WHERE key_string = ?', (key_input,), one=True)
+    
+    if not user:
+        return jsonify({'error': 'Invalid key'}), 401
+    
+    # Verify HWID again to prevent sharing key
+    if user['hwid'] != hwid_input:
+        return jsonify({'error': 'Invalid HWID'}), 403
+
+    # Check Quota
+    cur = user['current_generations'] or 0
+    maxn = user['max_generations'] or 0
+    
+    if cur >= maxn:
+        return jsonify({'error': 'Generation Limit Reached! Contact Admin.'}), 403
+        
+    # Increment
+    query_db('UPDATE licenses SET current_generations = ? WHERE id = ?', (cur + 1, user['id']), commit=True)
+    
+    return jsonify({'status': 'success', 'remaining': maxn - (cur + 1)})
 
 @app.route('/admin/update_license', methods=['POST'])
 def update_license():
@@ -112,7 +257,6 @@ def update_license():
                  (max_gens, expire_str, styles_str, license_id), commit=True)
                  
         flash('License Updated.', 'success')
-        # Return proper status code for AJAX to pick up redirect or success
         return jsonify({'status': 'success'})
     except Exception as e:
         print(f"Update Error: {e}")
