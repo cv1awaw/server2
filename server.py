@@ -47,7 +47,9 @@ def init_db():
                 hwid TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 expiration_date TIMESTAMP,
-                is_active BOOLEAN DEFAULT TRUE
+                is_active BOOLEAN DEFAULT TRUE,
+                max_generations INTEGER DEFAULT 100,
+                current_generations INTEGER DEFAULT 0
             )
         ''')
         conn.commit()
@@ -61,7 +63,9 @@ def init_db():
                 hwid TEXT,
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 expiration_date DATETIME,
-                is_active BOOLEAN DEFAULT 1
+                is_active BOOLEAN DEFAULT 1,
+                max_generations INTEGER DEFAULT 100,
+                current_generations INTEGER DEFAULT 0
             )
         ''')
         conn.commit()
@@ -112,12 +116,13 @@ def admin():
         if action == 'create':
             note = request.form.get('note', 'Client')
             days = int(request.form.get('days', 30))
+            max_gens = int(request.form.get('max_gens', 100))
             
             key_string = secrets.token_urlsafe(16)
             exp_date = datetime.datetime.now() + datetime.timedelta(days=days)
             try:
-                query_db('INSERT INTO licenses (note, key_string, expiration_date) VALUES (?, ?, ?)',
-                             (note, key_string, exp_date), commit=True)
+                query_db('INSERT INTO licenses (note, key_string, expiration_date, max_generations) VALUES (?, ?, ?, ?)',
+                             (note, key_string, exp_date, max_gens), commit=True)
                 flash(f'Created key: {key_string}', 'success')
             except Exception as e:
                 flash(f'Error creating key: {e}', 'error')
@@ -157,7 +162,6 @@ def api_login():
         return jsonify({'error': 'Key suspended'}), 403
         
     # Check Expiration
-    # Handle different datetime objects from Sqlite vs Postgres
     exp_date = user['expiration_date']
     if isinstance(exp_date, str):
         try:
@@ -178,6 +182,33 @@ def api_login():
         return jsonify({'status': 'success', 'message': 'Login successful'})
     else:
         return jsonify({'error': 'Key is already used on another PC.'}), 403
+
+@app.route('/api/log_generation', methods=['POST'])
+def log_generation():
+    data = request.json
+    key_input = data.get('key')
+    hwid_input = data.get('hwid')
+
+    user = query_db('SELECT * FROM licenses WHERE key_string = ?', (key_input,), one=True)
+    
+    if not user:
+        return jsonify({'error': 'Invalid key'}), 401
+    
+    # Verify HWID again to prevent sharing key
+    if user['hwid'] != hwid_input:
+        return jsonify({'error': 'Invalid HWID'}), 403
+
+    # Check Quota
+    cur = user['current_generations'] or 0
+    maxn = user['max_generations'] or 0
+    
+    if cur >= maxn:
+        return jsonify({'error': 'Generation Limit Reached! Contact Admin.'}), 403
+        
+    # Increment
+    query_db('UPDATE licenses SET current_generations = ? WHERE id = ?', (cur + 1, user['id']), commit=True)
+    
+    return jsonify({'status': 'success', 'remaining': maxn - (cur + 1)})
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
