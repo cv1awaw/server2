@@ -390,15 +390,18 @@
             fetch("{{ url_for('update_license') }}", {
                 method: "POST",
                 body: formData
-            }).then(res => {
-                if (res.ok) {
-                    showToast('License Updated! Refreshing...', 'success');
-                    closeEditModal();
-                    setTimeout(() => location.reload(), 1000);
-                } else {
-                    showToast('Update failed.', 'danger');
-                }
-            });
+            }).then(res => res.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        showToast('License Updated! Refreshing...', 'success');
+                        closeEditModal();
+                        setTimeout(() => location.reload(), 1000);
+                    } else {
+                        showToast('Update failed: ' + (data.error || 'Unknown Error'), 'danger');
+                    }
+                }).catch(err => {
+                    showToast('Network/Server Error: ' + err, 'danger');
+                });
         }
     </script>
 </body>
