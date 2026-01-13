@@ -101,113 +101,143 @@
 </head>
 
 <body>
-    <h1>License Management System</h1>
+    <div class="container mt-4">
+        <h1 class="mb-4">License Management System</h1>
 
-    {% with messages = get_flashed_messages(with_categories=true) %}
-    {% if messages %}
-    {% for category, message in messages %}
-    <div class="alert alert-{{ category }}">{{ message }}</div>
-    {% endfor %}
-    {% endif %}
-    {% endwith %}
+        <div id="alert-area"></div>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+        {% for category, message in messages %}
+        <!-- Initial server-side alerts -->
+        <div class="alert alert-{{ category }} alert-dismissible fade show">
+            {{ message }}
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+        {% endfor %}
+        {% endif %}
+        {% endwith %}
 
-    <div class="card">
-        <h2>Create New License</h2>
-        <form method="POST">
-            <input type="hidden" name="action" value="create">
-            <div class="form-group">
-                <label>Client Name / Note (For Admin Reference):</label>
-                <input type="text" name="note" required placeholder="e.g. John Doe - Paid">
+        <div class="card mb-4">
+            <div class="card-body">
+                <h5 class="card-title">Create New License</h5>
+                <form method="POST" action="{{ url_for('admin') }}">
+                    <input type="hidden" name="action" value="create">
+                    <div class="row g-3">
+                        <div class="col-md-5">
+                            <input type="text" name="note" class="form-control" placeholder="Client Name / Note"
+                                required>
+                        </div>
+                        <div class="col-md-2">
+                            <input type="number" name="days" class="form-control" value="30" placeholder="Days"
+                                required>
+                        </div>
+                        <div class="col-md-3">
+                            <input type="number" name="max_gens" class="form-control" value="100" placeholder="Max Gens"
+                                required>
+                        </div>
+                        <div class="col-md-2 d-grid">
+                            <button type="submit" class="btn btn-success">Generate</button>
+                        </div>
+                    </div>
+                </form>
             </div>
-            <div class="form-group">
-                <label>Valid For (Days):</label>
-                <input type="number" name="days" value="30" required>
-            </div>
-            <div class="form-group">
-                <label>Generation Limit (How many usages):</label>
-                <input type="number" name="max_gens" value="100" required>
-            </div>
-            <button type="submit" class="btn btn-success">Generate Key</button>
-        </form>
-    </div>
+        </div>
 
-    <div class="card">
-        <h2>Active Licenses</h2>
-        <table>
-            <thead>
-                <tr>
-                    <th>Client / Note</th>
-                    <th>Key (Copy This)</th>
-                    <th>HWID / Status</th>
-                    <th>Generations</th>
-                    <th>Expires</th>
-                    <th>Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for lic in licenses %}
-                <tr>
-                    <td>{{ lic.note }}</td>
-                    <td><code onclick="navigator.clipboard.writeText(this.innerText); alert('Copied!')"
-                            style="cursor:pointer" title="Click to copy">{{ lic.key_string }}</code></td>
-                    <td>
-                        {% if lic.hwid %}
-                        <span style="color: #c0392b; font-size: 0.9em;">Locked: {{ lic.hwid }}</span>
-                        {% else %}
-                        <span style="color: #27ae60;">[Unused - Open]</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        <strong>{{ lic.current_generations or 0 }}</strong> / {{ lic.max_generations or 100 }}
-                    </td>
-                    <td>{{ lic.expiration_date | string | truncate(10, True, '') }}</td>
-                    <td>
-                        <form method="POST" style="display:inline;">
-                            <input type="hidden" name="action" value="reset_hwid">
-                            <input type="hidden" name="user_id" value="{{ lic.id }}">
-                            <button type="submit" class="btn btn-info btn-sm text-white"
-                                title="Allow this key to be used on a new PC">Reset Lock</button>
-                        </form>
-                        <button class="btn btn-sm btn-outline-primary"
-                            onclick="openEditModal('{{ lic.id }}', '{{ lic.max_generations }}', '{{ lic.expiration_date }}')">Edit</button>
-                        <form action="{{ url_for('delete_license', license_id=lic['id']) }}" method="POST"
-                            style="display:inline;">
-                            <button type="submit" class="btn btn-sm btn-outline-danger"
-                                onclick="return confirm('Delete this license?')">Revoke</button>
-                        </form>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+        <div class="card">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title mb-0">Active Licenses</h5>
+                    <input type="text" id="searchInput" class="form-control w-25" placeholder="Search..."
+                        onkeyup="filterTable()">
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle" id="licenseTable">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Client / Note</th>
+                                <th>Key</th>
+                                <th>HWID Status</th>
+                                <th>Generations</th>
+                                <th>Expires</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for lic in licenses %}
+                            <tr id="row-{{ lic.id }}">
+                                <td>{{ lic.note }}</td>
+                                <td>
+                                    <code class="text-dark bg-light p-1 border rounded" style="cursor:pointer"
+                                        onclick="navigator.clipboard.writeText(this.innerText); showToast('Copied!')"
+                                        title="Click to copy">{{ lic.key_string }}</code>
+                                </td>
+                                <td id="hwid-cell-{{ lic.id }}">
+                                    {% if lic.hwid %}
+                                    <span class="badge bg-danger">Locked</span>
+                                    <small class="d-block text-muted" style="font-size: 0.7em;">{{ lic.hwid|truncate(10)
+                                        }}</small>
+                                    {% else %}
+                                    <span class="badge bg-success">Open</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    <strong>{{ lic.current_generations or 0 }}</strong> / {{ lic.max_generations or 100
+                                    }}
+                                </td>
+                                <td>{{ lic.expiration_date | string | truncate(10, True, '') }}</td>
+                                <td>
+                                    <div class="btn-group btn-group-sm" role="group">
+                                        <button onclick="resetHWID('{{ lic.id }}')" class="btn btn-outline-info"
+                                            title="Reset Hardware Lock">
+                                            Unlock
+                                        </button>
+                                        <button
+                                            onclick="openEditModal('{{ lic.id }}', '{{ lic.max_generations }}', '{{ lic.expiration_date }}')"
+                                            class="btn btn-outline-primary">
+                                            Edit
+                                        </button>
+                                        <button onclick="deleteLicense('{{ lic.id }}')" class="btn btn-outline-danger">
+                                            Revoke
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% if not licenses %}
+                    <p class="text-center text-muted my-3">No licenses found.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Edit Modal -->
-    <div id="editModal" class="modal" tabindex="-1">
+    <div id="editModal" class="modal fade" tabindex="-1" style="display: none;" aria-hidden="true">
         <div class="modal-dialog">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title">Edit License</h5>
-                    <button type="button" class="btn-close" onclick="closeEditModal()">&times;</button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" onclick="closeEditModal()"></button>
                 </div>
-                <form action="{{ url_for('update_license') }}" method="POST">
+                <form onsubmit="submitEdit(event)">
                     <div class="modal-body">
                         <input type="hidden" name="id" id="edit_id">
-
                         <div class="mb-3">
                             <label class="form-label">Max Generations</label>
                             <input type="number" name="max_generations" id="edit_gens" class="form-control" required>
                         </div>
-
                         <div class="mb-3">
                             <label class="form-label">Expiration Date</label>
                             <input type="datetime-local" name="expiration_date" id="edit_date" class="form-control"
                                 required>
-                            <small class="text-muted">Current stored format may vary. Set new date/time above.</small>
                         </div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal"
+                            onclick="closeEditModal()">Cancel</button>
                         <button type="submit" class="btn btn-primary">Save Changes</button>
                     </div>
                 </form>
@@ -215,30 +245,121 @@
         </div>
     </div>
 
+    <!-- Toast -->
+    <div class="position-fixed bottom-0 end-0 p-3" style="z-index: 11">
+        <div id="liveToast" class="toast align-items-center text-white bg-primary border-0" role="alert"
+            aria-live="assertive" aria-atomic="true">
+            <div class="d-flex">
+                <div class="toast-body" id="toastData">
+                    Hello, world! This is a toast message.
+                </div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"
+                    aria-label="Close"></button>
+            </div>
+        </div>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        // Modal Logic remains the same, but now Bootstrap handles the heavy lifting too
+        // --- Search Filter ---
+        function filterTable() {
+            var input, filter, table, tr, td, i, txtValue;
+            input = document.getElementById("searchInput");
+            filter = input.value.toUpperCase();
+            table = document.getElementById("licenseTable");
+            tr = table.getElementsByTagName("tr");
+            for (i = 0; i < tr.length; i++) {
+                // Search in Name (0) and Key (1) columns
+                var tdName = tr[i].getElementsByTagName("td")[0];
+                var tdKey = tr[i].getElementsByTagName("td")[1];
+                if (tdName || tdKey) {
+                    var txtName = tdName.textContent || tdName.innerText;
+                    var txtKey = tdKey.textContent || tdKey.innerText;
+                    if (txtName.toUpperCase().indexOf(filter) > -1 || txtKey.toUpperCase().indexOf(filter) > -1) {
+                        tr[i].style.display = "";
+                    } else {
+                        tr[i].style.display = "none";
+                    }
+                }
+            }
+        }
+
+        // --- AJAX Actions ---
+
+        function showToast(msg, type = 'primary') {
+            var toastEl = document.getElementById('liveToast');
+            toastEl.className = `toast align-items-center text-white bg-${type} border-0`;
+            document.getElementById('toastData').innerText = msg;
+            var toast = new bootstrap.Toast(toastEl);
+            toast.show();
+        }
+
+        function resetHWID(id) {
+            fetch(`/admin/reset_hwid/${id}`, { method: 'POST' })
+                .then(res => {
+                    if (res.ok) {
+                        // Update DOM immediately
+                        document.getElementById(`hwid-cell-${id}`).innerHTML = '<span class="badge bg-success">Open</span>';
+                        showToast('Hardware Lock Reset!', 'info');
+                    } else {
+                        showToast('Error resetting lock.', 'danger');
+                    }
+                });
+        }
+
+        function deleteLicense(id) {
+            if (!confirm("Are you sure you want to revoke this license?")) return;
+
+            fetch(`/admin/delete_license/${id}`, { method: 'POST' })
+                .then(res => {
+                    if (res.ok) {
+                        // Remove Row
+                        var row = document.getElementById(`row-${id}`);
+                        row.style.background = '#ffcccc';
+                        setTimeout(() => row.remove(), 500);
+                        showToast('License Revoked.', 'danger');
+                    } else {
+                        showToast('Error deleting.', 'danger');
+                    }
+                });
+        }
+
+        // --- Modal Edit with AJAX ---
+        var editModalObj;
+
         function openEditModal(id, maxGens, expDate) {
             document.getElementById('edit_id').value = id;
             document.getElementById('edit_gens').value = maxGens;
-
-            let formattedDate = expDate.replace(' ', 'T');
-            if (formattedDate.length > 16) formattedDate = formattedDate.substring(0, 16);
+            let formattedDate = expDate.replace(' ', 'T').substring(0, 16);
             document.getElementById('edit_date').value = formattedDate;
 
-            // Use Bootstrap API
-            var myModal = new bootstrap.Modal(document.getElementById('editModal'));
-            myModal.show();
+            editModalObj = new bootstrap.Modal(document.getElementById('editModal'));
+            editModalObj.show();
         }
 
         function closeEditModal() {
-            // Bootstrap handles closing via data-bs-dismiss or the X button
-            // But if we need to force close:
-            const modalEl = document.getElementById('editModal');
-            const modal = bootstrap.Modal.getInstance(modalEl);
-            if (modal) {
-                modal.hide();
-            }
+            if (editModalObj) editModalObj.hide();
+        }
+
+        function submitEdit(e) {
+            e.preventDefault();
+            var formData = new FormData(e.target);
+
+            fetch("{{ url_for('update_license') }}", {
+                method: "POST",
+                body: formData
+            }).then(res => {
+                if (res.ok) {
+                    showToast('License Updated! Refresh to see date changes.', 'success');
+                    closeEditModal();
+                    // Optionally update the row text manually here if needed, 
+                    // but Max Gens is visible so let's update that at least
+                    // Implementation skipped for brevity, user just wanted "real time change" mostly for actions like delete/reset
+                    setTimeout(() => location.reload(), 1000); // Simple auto-refresh for complex data
+                } else {
+                    showToast('Update failed.', 'danger');
+                }
+            });
         }
     </script>
 </body>
