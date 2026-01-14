@@ -169,7 +169,7 @@ def api_login():
     version_input = data.get('version')
     
     # VERSION CHECK
-    REQUIRED_VERSION = "2.0"
+    REQUIRED_VERSION = "2.1"
     if version_input != REQUIRED_VERSION:
         return jsonify({'error': 'UPDATE REQUIRED: This version is outdated.\nPlease contact @iwanna2die on Telegram for the new version.'}), 403
     
