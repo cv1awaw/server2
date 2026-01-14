@@ -166,6 +166,12 @@ def api_login():
     
     key_input = data.get('key')
     hwid_input = data.get('hwid')
+    version_input = data.get('version')
+    
+    # VERSION CHECK
+    REQUIRED_VERSION = "2.0"
+    if version_input != REQUIRED_VERSION:
+        return jsonify({'error': 'UPDATE REQUIRED: This version is outdated.\nPlease contact @iwanna2die on Telegram for the new version.'}), 403
     
     if not all([key_input, hwid_input]):
         return jsonify({'error': 'Missing key or HWID'}), 400
